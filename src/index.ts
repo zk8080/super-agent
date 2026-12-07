@@ -1,17 +1,23 @@
 import "dotenv/config";
-import { generateText, ModelMessage, streamText } from "ai";
+import { ModelMessage, stepCountIs, streamText } from "ai";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createMockModel } from "./mock-model";
 import { createInterface } from "readline";
+import { weatherTool, calculatorTool } from "./tools";
+import { agentLoop } from "./loop";
 
 const openai = createOpenAI({
-  baseURL: "http://127.0.0.1:3425/v1",
+  baseURL: process.env.OPENAI_BASE_URL,
   apiKey: process.env.OPENAI_API_KEY,
 });
 
 const model = process.env.OPENAI_API_KEY
   ? openai.chat("auto/grok-4.7")
   : createMockModel();
+
+const tools = { get_weather: weatherTool, calculate: calculatorTool };
+
+const SYSTEM_PROMPT = `你是 Super Agent，一个有工具调用能力的 AI 助手。需要时主动使用工具获取信息，不要编造数据。`;
 
 const rl = createInterface({
   input: process.stdin,
@@ -31,27 +37,41 @@ function ask() {
 
     messages.push({ role: "user", content: trimmed });
 
-    const result = streamText({
-      model,
-      system: `你是 Super Agent，一个专注于软件开发的 AI 助手。
-你说话简洁直接，喜欢用代码示例来解释问题。
-如果用户的问题不够清晰，你会反问而不是瞎猜。`,
-      messages,
-    });
+    // // SDK 自动循环执行工具调用，直到满足 stopWhen 条件
+    // const result = streamText({
+    //   model,
+    //   system: SYSTEM_PROMPT,
+    //   messages,
+    //   tools,
+    //   stopWhen: stepCountIs(5),
+    // });
 
-    process.stdout.write("Assistant: ");
-    let fullResponse = "";
-    for await (const chunk of result.textStream) {
-      process.stdout.write(chunk);
-      fullResponse += chunk;
-    }
-    console.log(); // 换行
+    // process.stdout.write("Assistant: ");
+    // let fullResponse = "";
+    // for await (const part of result.stream) {
+    //   switch (part.type) {
+    //     case "text-delta":
+    //       process.stdout.write(part.text);
+    //       fullResponse += part.text;
+    //       break;
+    //     case "tool-call":
+    //       console.log(
+    //         `\n  [调用工具: ${part.toolName}(${JSON.stringify(part.input)})]`,
+    //       );
+    //       break;
+    //     case "tool-result":
+    //       console.log(`  [工具返回: ${JSON.stringify(part.output)}]`);
+    //       break;
+    //   }
+    // }
+    // console.log(); // 换行
+    // messages.push({ role: "assistant", content: fullResponse });
 
-    messages.push({ role: "assistant", content: fullResponse });
-
+    // 手动循环执行工具调用，直到模型认为可以回复了
+    await agentLoop(model, tools, messages, SYSTEM_PROMPT);
     ask();
   });
 }
 
-console.log('Super Agent v0.1 (type "exit" to quit)\n');
+console.log('Super Agent v0.2 (type "exit" to quit)\n');
 ask();
