@@ -4,7 +4,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createMockModel } from "./mock-model";
 import { createInterface } from "readline";
 import { weatherTool, calculatorTool } from "./tools";
-import { agentLoop } from "./loop";
+import { agentLoop, BudgetState } from "./loop";
 
 const openai = createOpenAI({
   baseURL: process.env.OPENAI_BASE_URL,
@@ -18,7 +18,8 @@ const model = process.env.OPENAI_API_KEY
 const tools = { get_weather: weatherTool, calculate: calculatorTool };
 
 const SYSTEM_PROMPT = `你是 Super Agent，一个有工具调用能力的 AI 助手。需要时主动使用工具获取信息，不要编造数据。`;
-
+// 预算由调用方持有，跨轮持续累计——agentLoop 只负责消费它
+const budget: BudgetState = { used: 0, limit: 15000 };
 const rl = createInterface({
   input: process.stdin,
   output: process.stdout,
@@ -68,7 +69,7 @@ function ask() {
     // messages.push({ role: "assistant", content: fullResponse });
 
     // 手动循环执行工具调用，直到模型认为可以回复了
-    await agentLoop(model, tools, messages, SYSTEM_PROMPT);
+    await agentLoop(model, tools, messages, SYSTEM_PROMPT, budget);
     ask();
   });
 }
