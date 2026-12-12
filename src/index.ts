@@ -3,7 +3,8 @@ import { ModelMessage, stepCountIs, streamText } from "ai";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createMockModel } from "./mock-model";
 import { createInterface } from "readline";
-import { weatherTool, calculatorTool } from "./tools";
+import { ToolRegistry } from "./tool-registry.js";
+import { allTools } from "./tools.js";
 import { agentLoop, BudgetState } from "./loop";
 
 const openai = createOpenAI({
@@ -15,11 +16,21 @@ const model = process.env.OPENAI_API_KEY
   ? openai.chat("auto/grok-4.7")
   : createMockModel();
 
-const tools = { get_weather: weatherTool, calculate: calculatorTool };
+const tools = new ToolRegistry();
+tools.register(...allTools);
+
+console.log(`已注册 ${tools.getAll().length} 个工具：`);
+for (const tool of tools.getAll()) {
+  const flags = [
+    tool.isConcurrencySafe ? "可并发" : "串行",
+    tool.isReadOnly ? "只读" : "读写",
+  ].join(", ");
+  console.log(`  - ${tool.name}（${flags}）`);
+}
 
 const SYSTEM_PROMPT = `你是 Super Agent，一个有工具调用能力的 AI 助手。需要时主动使用工具获取信息，不要编造数据。`;
 // 预算由调用方持有，跨轮持续累计——agentLoop 只负责消费它
-const budget: BudgetState = { used: 0, limit: 15000 };
+const budget: BudgetState = { used: 0, limit: 50000 };
 const rl = createInterface({
   input: process.stdin,
   output: process.stdout,
