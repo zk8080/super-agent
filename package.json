@@ -14,7 +14,8 @@
   "dependencies": {
     "@ai-sdk/openai": "^4.0.130",
     "ai": "^7.1.1",
-    "dotenv": "^18.0.10"
+    "dotenv": "^18.0.10",
+    "fast-glob": "^3.3.3"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
