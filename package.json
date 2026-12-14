@@ -15,10 +15,12 @@
     "@ai-sdk/openai": "^4.0.130",
     "ai": "^7.1.1",
     "dotenv": "^18.0.10",
-    "fast-glob": "^3.3.3"
+    "fast-glob": "^3.3.3",
+    "turndown": "^7.2.5"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "@types/turndown": "^5.0.6",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   }
