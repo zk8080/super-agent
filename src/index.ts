@@ -6,6 +6,7 @@ import { createInterface } from "readline";
 import { ToolRegistry } from "./tool-registry.js";
 import { allTools } from "./tools.js";
 import { agentLoop, BudgetState } from "./loop";
+import { SdkMCPClient } from "./mcp-sdk-client.js";
 
 const openai = createOpenAI({
   baseURL: process.env.OPENAI_BASE_URL,
@@ -16,11 +17,45 @@ const model = process.env.OPENAI_API_KEY
   ? openai.chat("auto/grok-4.7")
   : createMockModel();
 
-const tools = new ToolRegistry();
-tools.register(...allTools);
+const registry = new ToolRegistry();
+registry.register(...allTools);
 
-console.log(`已注册 ${tools.getAll().length} 个工具：`);
-for (const tool of tools.getAll()) {
+async function connectMCP() {
+  const githubToken = process.env.GITHUB_PERSONAL_ACCESS_TOKEN;
+
+  let canSpawn = true;
+  try {
+    const { execSync } = await import("node:child_process");
+    execSync("echo test", { stdio: "ignore" });
+  } catch {
+    canSpawn = false;
+  }
+
+  if (githubToken && canSpawn) {
+    console.log("\n连接 GitHub MCP Server (SDK)...");
+    try {
+      const client = new SdkMCPClient(
+        "npx",
+        ["-y", "@modelcontextprotocol/server-github"],
+        { GITHUB_PERSONAL_ACCESS_TOKEN: githubToken },
+      );
+      const tools = await registry.registerMCPServer("github", client);
+      console.log(`  已注册 ${tools.length} 个 MCP 工具`);
+      return;
+    } catch (err) {
+      console.log(
+        `  MCP 连接失败: ${err instanceof Error ? err.message : err}`,
+      );
+      console.log("  降级为 Mock MCP...");
+    }
+  }
+}
+
+await connectMCP();
+
+const tools = registry.getAll();
+console.log(`已注册 ${tools.length} 个工具：`);
+for (const tool of tools) {
   const flags = [
     tool.isConcurrencySafe ? "可并发" : "串行",
     tool.isReadOnly ? "只读" : "读写",
@@ -51,6 +86,7 @@ function ask() {
   rl.question("\nYou: ", async (input) => {
     const trimmed = input.trim();
     if (!trimmed || trimmed === "exit") {
+      await registry.closeAllMCP();
       console.log("Bye!");
       rl.close();
       return;
@@ -89,7 +125,7 @@ function ask() {
     // messages.push({ role: "assistant", content: fullResponse });
 
     // 手动循环执行工具调用，直到模型认为可以回复了
-    await agentLoop(model, tools, messages, SYSTEM_PROMPT, budget);
+    await agentLoop(model, registry, messages, SYSTEM_PROMPT, budget);
     ask();
   });
 }
