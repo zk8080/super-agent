@@ -10,6 +10,15 @@ import {
   MCPClient,
 } from "./tools/index.js";
 import { agentLoop, type BudgetState } from "./agent/loop.js";
+import { SessionStore } from "./session/store";
+import {
+  PromptBuilder,
+  coreRules,
+  toolGuide,
+  deferredTools,
+  sessionContext,
+} from "./context/prompt-builder";
+import { PromptContext } from "./context/prompt-builder";
 
 const qwen = createOpenAI({
   baseURL: process.env.OPENAI_BASE_URL,
@@ -276,6 +285,21 @@ async function main() {
     `  已注册 ${simCount} 个模拟 MCP 工具（Notion/Browser/Supabase）`,
   );
 
+  // Session 持久化
+  const isContinue = process.argv.includes("--continue");
+  const sessionId = "default";
+  const store = new SessionStore(sessionId);
+
+  let messages: ModelMessage[] = [];
+  if (isContinue && store.exists()) {
+    messages = store.load();
+    console.log(
+      `\n[Session] 恢复会话 "${sessionId}"，${messages.length} 条历史消息`,
+    );
+  } else {
+    console.log(`\n[Session] 新会话 "${sessionId}"`);
+  }
+
   const allCount = registry.getAll().length;
   const activeTools = registry.getActiveTools();
   const estimate = registry.countTokenEstimate();
@@ -288,15 +312,28 @@ async function main() {
     `  Token 估算: ~${estimate.active} (活跃) + ~${estimate.deferred} (延迟)`,
   );
 
-  const deferredSummary = registry.getDeferredToolSummary();
+  // Prompt Pipe 组装 system prompt
+  const builder = new PromptBuilder()
+    .pipe("coreRules", coreRules())
+    .pipe("toolGuide", toolGuide())
+    .pipe("deferredTools", deferredTools())
+    .pipe("sessionContext", sessionContext());
 
-  const messages: ModelMessage[] = [];
+  const promptCtx: PromptContext = {
+    toolCount: registry.getActiveTools().length,
+    deferredToolSummary: registry.getDeferredToolSummary(),
+    sessionMessageCount: messages.length,
+    sessionId,
+  };
+
+  const SYSTEM = builder.build(promptCtx);
+
+  // Debug: 显示 Prompt Pipe 各模块状态
+  builder.debug(promptCtx);
+
+  console.log(SYSTEM);
+
   const rl = createInterface({ input: process.stdin, output: process.stdout });
-
-  const SYSTEM = `你是 Super Agent，一个有工具调用能力的 AI 助手。
-你有内置工具和 MCP 工具可用。
-如果你需要的工具不在当前列表中，使用 tool_search 工具搜索可用工具。
-回答要简洁直接。${deferredSummary}`;
 
   function ask() {
     rl.question("\nYou: ", async (input) => {
@@ -308,14 +345,20 @@ async function main() {
         return;
       }
 
-      messages.push({ role: "user", content: trimmed });
+      const userMsg: ModelMessage = { role: "user", content: trimmed };
+      messages.push(userMsg);
+      store.append(userMsg);
+      const beforeLen = messages.length;
       await agentLoop(model, registry, messages, SYSTEM, budget);
+      // 持久化本轮新增的消息（agent loop 会往 messages 里 push assistant/tool 消息）
+      const newMessages = messages.slice(beforeLen);
+      store.appendAll(newMessages);
       ask();
     });
   }
 
-  console.log('\nSuper Agent v0.6 — Dynamic Tools (type "exit" to quit)');
-  console.log('试试："查看 vercel/ai 的 issues"（会触发 tool_search）\n');
+  console.log('Super Agent v0.7 — Session + Prompt Pipe (type "exit" to quit)');
+  console.log("对话会自动保存。用 pnpm run continue 恢复上次对话。\n");
   ask();
 }
 

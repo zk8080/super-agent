@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
+    "continue": "tsx src/index.ts --continue",
     "dual-proxy": "tsx src/dual-proxy/cli.ts",
     "dual-proxy:mock": "tsx src/dual-proxy/cli.ts --mock",
     "dual-proxy:test": "tsx src/dual-proxy/dual-proxy.test.ts",
