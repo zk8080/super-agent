@@ -3,10 +3,13 @@ import { type ModelMessage } from "ai";
 import { createOpenAI } from "@ai-sdk/openai";
 import { createMockModel } from "./mock-model";
 import { createInterface } from "node:readline";
-import { ToolRegistry, type ToolDefinition } from "./tool-registry";
-import { allTools } from "./tools";
-import { MCPClient } from "./mcp-client";
-import { agentLoop, BudgetState } from "./loop";
+import {
+  ToolRegistry,
+  type ToolDefinition,
+  allTools,
+  MCPClient,
+} from "./tools/index.js";
+import { agentLoop, type BudgetState } from "./agent/loop.js";
 
 const qwen = createOpenAI({
   baseURL: process.env.OPENAI_BASE_URL,

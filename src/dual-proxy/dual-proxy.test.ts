@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { type ModelMessage } from "ai";
-import { sleep } from "../retry.js";
-import { allTools } from "../tools.js";
+import { sleep } from "../agent/retry.js";
+import { allTools } from "../tools/tools.js";
 import {
   createProxyMockModel,
   createSimulatedDeferredTools,

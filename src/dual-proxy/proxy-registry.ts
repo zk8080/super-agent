@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { jsonSchema } from "ai";
-import type { MCPClientLike } from "../mcp-sdk-client.js";
-import { truncateResult } from "../tool-registry.js";
+import type { MCPClientLike } from "../tools/mcp-sdk-client.js";
+import { truncateResult } from "../tools/tool-registry.js";
 import { FairRWLock } from "./rw-lock.js";
 import { parseArgumentsInput, validateJsonSchema } from "./schema-validator.js";
 import {

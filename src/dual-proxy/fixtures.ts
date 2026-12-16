@@ -1,4 +1,4 @@
-import { sleep } from "../retry.js";
+import { sleep } from "../agent/retry.js";
 import type { ProxyToolDefinition } from "./types.js";
 
 /**

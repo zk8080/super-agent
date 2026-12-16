@@ -6,7 +6,7 @@ import {
   resetHistory,
 } from "./loop-detection.js";
 import { isRetryable, calculateDelay, sleep } from "./retry.js";
-import { ToolRegistry } from "./tool-registry.js";
+import { ToolRegistry } from "../tools/tool-registry.js";
 
 const MAX_STEPS = 15;
 const MAX_RETRIES = 3;

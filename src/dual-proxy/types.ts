@@ -1,4 +1,4 @@
-import type { ToolDefinition } from "../tool-registry.js";
+import type { ToolDefinition } from "../tools/tool-registry.js";
 
 /** 先查后调门禁策略：strict 严格拦截盲调；self-heal 拦截盲执行但附带 Schema 并解锁 */
 export type DiscoveryGateMode = "strict" | "self-heal";

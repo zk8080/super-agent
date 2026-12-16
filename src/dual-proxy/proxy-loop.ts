@@ -4,8 +4,8 @@ import {
   recordCall,
   recordResult,
   resetHistory,
-} from "../loop-detection.js";
-import { calculateDelay, isRetryable, sleep } from "../retry.js";
+} from "../agent/loop-detection.js";
+import { calculateDelay, isRetryable, sleep } from "../agent/retry.js";
 import type { ProxyToolRegistry } from "./proxy-registry.js";
 import { isPlainObject } from "./schema-validator.js";
 import type { BudgetState, LoopRunSummary } from "./types.js";
@@ -13,7 +13,7 @@ import type { BudgetState, LoopRunSummary } from "./types.js";
 /**
  * Step 5：代理感知的 Agent Loop
  *
- * 与原 src/loop.ts 的两处关键区别：
+ * 与原 src/agent/loop.ts 的两处关键区别：
  * 1. 循环开始前固定导出一次 tools（不再每步动态扩容，保护 Prompt Cache 前缀）；
  * 2. 对 call_tool（含批量 calls）解包出真实目标名 call_tool->xxx 再送入循环检测与日志。
  */

@@ -2,8 +2,7 @@ import "dotenv/config";
 import { createInterface } from "node:readline";
 import { type ModelMessage } from "ai";
 import { createOpenAI } from "@ai-sdk/openai";
-import { allTools } from "../tools.js";
-import { MCPClient } from "../mcp-client.js";
+import { allTools, MCPClient } from "../tools/index.js";
 import {
   createProxyMockModel,
   createSimulatedDeferredTools,
