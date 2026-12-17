@@ -21,7 +21,7 @@ export async function agentLoop(
   tools: ToolRegistry,
   messages: ModelMessage[],
   system: string,
-  budget: BudgetState,
+  budget: BudgetState = { used: 0, limit: 10000000 },
 ) {
   let step = 0;
   resetHistory();

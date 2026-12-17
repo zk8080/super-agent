@@ -1,0 +1,1608 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>agentLoop &amp; 上下文压缩交互流程图</title>
+  <style>
+    :root {
+      --background: #f8fafc;
+      --content: #f1f5f9;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --card-border: #e2e8f0;
+      --foreground: #0f172a;
+      --muted-foreground: #64748b;
+      --code-foreground: #0f172a;
+      --primary: #2563eb;
+      --primary-foreground: #ffffff;
+      --link: #2563eb;
+      --success: #16a34a;
+      --warning: #d97706;
+      --error: #dc2626;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --background: #0b1120;
+        --content: #111827;
+        --card: #161f33;
+        --border: #273449;
+        --card-border: #273449;
+        --foreground: #f1f5f9;
+        --muted-foreground: #94a3b8;
+        --code-foreground: #e2e8f0;
+        --primary: #3b82f6;
+        --primary-foreground: #ffffff;
+        --link: #60a5fa;
+        --success: #22c55e;
+        --warning: #f59e0b;
+        --error: #ef4444;
+      }
+    }
+
+    :root[data-theme="dark"] {
+      --background: #0b1120;
+      --content: #111827;
+      --card: #161f33;
+      --border: #273449;
+      --card-border: #273449;
+      --foreground: #f1f5f9;
+      --muted-foreground: #94a3b8;
+      --code-foreground: #e2e8f0;
+      --primary: #3b82f6;
+      --primary-foreground: #ffffff;
+      --link: #60a5fa;
+      --success: #22c55e;
+      --warning: #f59e0b;
+      --error: #ef4444;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--background);
+      color: var(--foreground);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    code, pre, kbd, .font-mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+
+    button {
+      font: inherit;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    .container {
+      max-width: 1440px;
+      margin: 0 auto;
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+
+    .header-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .title-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+    }
+
+    h3 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    p {
+      margin: 0;
+    }
+
+    .subtitle {
+      font-size: 12px;
+      color: var(--muted-foreground);
+      margin-top: 4px;
+    }
+
+    kbd {
+      font-size: 11px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--content);
+    }
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      border: 1px solid var(--border);
+      background: var(--content);
+      color: var(--foreground);
+      transition: border-color 0.15s ease, opacity 0.15s ease, background-color 0.15s ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      border-color: var(--primary);
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+      min-width: 88px;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      opacity: 0.9;
+    }
+
+    .btn-ghost {
+      background: transparent;
+      color: var(--muted-foreground);
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      color: var(--foreground);
+    }
+
+    .step-strip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 4px;
+      margin-top: 12px;
+      white-space: nowrap;
+    }
+
+    .step-pill {
+      padding: 5px 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      border: 1px solid var(--card-border);
+      background: transparent;
+      color: var(--muted-foreground);
+      transition: all 0.15s ease;
+    }
+
+    .step-pill:hover {
+      color: var(--foreground);
+      border-color: var(--primary);
+    }
+
+    .step-pill.visited {
+      background: var(--content);
+      color: var(--foreground);
+      border-color: var(--border);
+    }
+
+    .step-pill.active {
+      background: var(--primary);
+      color: var(--primary-foreground);
+      border-color: var(--primary);
+    }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+      gap: 16px;
+      align-items: start;
+    }
+
+    @media (max-width: 1024px) {
+      .workspace {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .col {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
+    }
+
+    .section-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .section-title {
+      font-size: 14px;
+      font-weight: 600;
+    }
+
+    .muted-text {
+      font-size: 12px;
+      color: var(--muted-foreground);
+    }
+
+    .svg-wrap {
+      width: 100%;
+      overflow-x: auto;
+      border-radius: 8px;
+      border: 1px solid var(--card-border);
+      background: var(--content);
+      padding: 8px;
+    }
+
+    #flowSvg {
+      width: 100%;
+      min-width: 660px;
+      height: auto;
+      display: block;
+      user-select: none;
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px 16px;
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--muted-foreground);
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 2px;
+      display: inline-block;
+    }
+
+    .pill-badge {
+      font-size: 12px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .tag-badge {
+      font-size: 12px;
+      padding: 2px 6px;
+      border-radius: 5px;
+      display: inline-flex;
+      align-items: center;
+    }
+
+    .soft-badge {
+      background-color: color-mix(in srgb, var(--primary) 14%, transparent);
+      color: var(--primary);
+      border: 1px solid color-mix(in srgb, var(--primary) 32%, transparent);
+    }
+
+    .warn-badge {
+      background-color: color-mix(in srgb, var(--warning) 16%, transparent);
+      color: var(--warning);
+      border: 1px solid color-mix(in srgb, var(--warning) 36%, transparent);
+    }
+
+    .err-badge {
+      background-color: color-mix(in srgb, var(--error) 15%, transparent);
+      color: var(--error);
+      border: 1px solid color-mix(in srgb, var(--error) 35%, transparent);
+    }
+
+    .ok-badge {
+      background-color: color-mix(in srgb, var(--success) 15%, transparent);
+      color: var(--success);
+      border: 1px solid color-mix(in srgb, var(--success) 35%, transparent);
+    }
+
+    .muted-pill {
+      background-color: color-mix(in srgb, var(--muted-foreground) 12%, transparent);
+      color: var(--muted-foreground);
+      border: 1px solid var(--card-border);
+    }
+
+    .loc-code {
+      font-size: 12px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--content);
+      border: 1px solid var(--card-border);
+      color: var(--code-foreground);
+    }
+
+    .narrative-desc {
+      font-size: 14px;
+      line-height: 1.65;
+      color: var(--foreground);
+      margin-top: 8px;
+    }
+
+    .callout {
+      margin-top: 12px;
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
+    .code-block {
+      margin: 12px 0 0 0;
+      font-size: 12px;
+      background: var(--content);
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      padding: 12px;
+      overflow-x: auto;
+      color: var(--code-foreground);
+      line-height: 1.6;
+    }
+
+    .node-info-card {
+      border-color: var(--primary);
+    }
+
+    .node-info-body {
+      font-size: 12px;
+      line-height: 1.6;
+      color: var(--muted-foreground);
+      margin-top: 8px;
+    }
+
+    .link-btn {
+      background: none;
+      border: none;
+      padding: 0;
+      margin-top: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--link);
+    }
+
+    .link-btn:hover {
+      text-decoration: underline;
+    }
+
+    .token-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      font-size: 12px;
+      margin-bottom: 6px;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--content);
+      border: 1px solid var(--card-border);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.3s ease, background-color 0.3s ease;
+    }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .stat-box {
+      border-radius: 8px;
+      background: var(--content);
+      border: 1px solid var(--card-border);
+      padding: 10px;
+    }
+
+    .stat-label {
+      font-size: 12px;
+      color: var(--muted-foreground);
+    }
+
+    .stat-val {
+      font-size: 16px;
+      font-weight: 600;
+      margin-top: 2px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .stat-val-sm {
+      font-size: 12px;
+      font-weight: 600;
+      margin-top: 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .tabs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .tab-btn {
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted-foreground);
+    }
+
+    .tab-btn:hover {
+      color: var(--foreground);
+    }
+
+    .tab-btn.active {
+      background-color: color-mix(in srgb, var(--primary) 14%, transparent);
+      color: var(--primary);
+      border-color: color-mix(in srgb, var(--primary) 32%, transparent);
+    }
+
+    .align-banner {
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 12px;
+      border: 1px solid var(--primary);
+      background: var(--content);
+      margin-bottom: 10px;
+    }
+
+    .align-title {
+      font-weight: 600;
+      color: var(--primary);
+      margin-bottom: 4px;
+    }
+
+    .messages-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 540px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+
+    .msg-item {
+      border-radius: 8px;
+      border: 1px solid var(--card-border);
+      background: var(--content);
+      padding: 10px;
+      cursor: pointer;
+      transition: border-color 0.15s ease;
+    }
+
+    .msg-item:hover {
+      border-color: var(--primary);
+    }
+
+    .msg-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .msg-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .msg-idx {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted-foreground);
+    }
+
+    .msg-preview {
+      font-size: 12px;
+      margin-top: 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--foreground);
+    }
+
+    .msg-preview.cleared {
+      color: var(--warning);
+      font-weight: 500;
+    }
+
+    .msg-payload {
+      margin: 8px 0 0 0;
+      padding: 8px;
+      border-radius: 6px;
+      background: var(--background);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      white-space: pre-wrap;
+      word-break: break-all;
+      color: var(--code-foreground);
+    }
+
+    .msg-cleared {
+      background-color: color-mix(in srgb, var(--warning) 9%, var(--card));
+      border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
+    }
+
+    .msg-compress {
+      background-color: color-mix(in srgb, var(--error) 8%, var(--card));
+      border-color: color-mix(in srgb, var(--error) 42%, var(--border));
+    }
+
+    .msg-keep {
+      background-color: color-mix(in srgb, var(--success) 8%, var(--card));
+      border-color: color-mix(in srgb, var(--success) 40%, var(--border));
+    }
+
+    .msg-summary {
+      background-color: color-mix(in srgb, var(--primary) 10%, var(--card));
+      border-color: color-mix(in srgb, var(--primary) 50%, var(--border));
+    }
+
+    .msg-new {
+      box-shadow: 0 0 0 1px var(--primary);
+    }
+
+    .split-divider {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 0;
+      font-size: 12px;
+      color: var(--primary);
+    }
+
+    .split-line {
+      height: 1px;
+      flex: 1;
+      background: var(--primary);
+    }
+
+    .summary-pre {
+      margin: 8px 0 0 0;
+      font-size: 12px;
+      white-space: pre-wrap;
+      line-height: 1.65;
+      background: var(--content);
+      border: 1px solid var(--card-border);
+      border-radius: 8px;
+      padding: 12px;
+      color: var(--foreground);
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    @keyframes dashFlow {
+      to {
+        stroke-dashoffset: -24;
+      }
+    }
+
+    .edge-active {
+      stroke-dasharray: 6 6;
+      animation: dashFlow 0.8s linear infinite;
+    }
+
+    .node-box {
+      cursor: pointer;
+      transition: filter 0.15s ease;
+    }
+
+    .node-box:hover {
+      filter: brightness(1.06);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+
+    <!-- Top Header & Controls -->
+    <header class="card">
+      <div class="header-top">
+        <div>
+          <div class="title-row">
+            <h1>agentLoop &amp; 两层上下文压缩交互流程图</h1>
+            <span class="pill-badge soft-badge font-mono">4 轮真实对话模拟</span>
+          </div>
+          <p class="subtitle">
+            点击流程图节点或使用下方步骤条（支持键盘 <kbd>←</kbd> <kbd>→</kbd> / <kbd>Space</kbd>），实时观察 <code class="font-mono">messages[]</code>、Token 阈值与摘要合并。
+          </p>
+        </div>
+
+        <div class="controls">
+          <button id="btnPrev" class="btn">← 上一步</button>
+          <button id="btnPlay" class="btn btn-primary">▶ 自动播放</button>
+          <button id="btnNext" class="btn">下一步 →</button>
+          <button id="btnReset" class="btn btn-ghost">重置</button>
+          <button id="btnTheme" class="btn btn-ghost" title="切换深浅色主题">🌓 主题</button>
+        </div>
+      </div>
+
+      <!-- Timeline Pills -->
+      <div id="stepStrip" class="step-strip"></div>
+    </header>
+
+    <!-- Main 2-Column Workspace -->
+    <div class="workspace">
+
+      <!-- Left: Interactive Flowchart + Step Narrative -->
+      <div class="col">
+
+        <!-- SVG Flowchart Card -->
+        <section class="card">
+          <div class="section-header">
+            <div class="title-row">
+              <span class="section-title">执行与压缩流转图</span>
+              <span id="phaseBadge" class="pill-badge soft-badge"></span>
+            </div>
+            <span class="muted-text">点击任意节点查看对应代码逻辑</span>
+          </div>
+
+          <div class="svg-wrap">
+            <svg id="flowSvg" viewBox="0 0 772 512" role="img" aria-label="agentLoop与上下文压缩交互流程图">
+              <defs>
+                <marker id="arrow-muted" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--muted-foreground)" opacity="0.55" />
+                </marker>
+                <marker id="arrow-active" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--primary)" />
+                </marker>
+                <marker id="arrow-warn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--warning)" />
+                </marker>
+                <marker id="arrow-ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--success)" />
+                </marker>
+              </defs>
+
+              <!-- Zone 1: Main CLI & Session -->
+              <rect x="14" y="14" width="732" height="92" rx="10" fill="none" stroke="var(--border)" stroke-dasharray="5 4" />
+              <text x="26" y="34" font-size="12" font-weight="600" fill="var(--muted-foreground)">① 主循环入口 &amp; 持久化 (src/index.ts · src/session/store.ts)</text>
+
+              <!-- Zone 2: agentLoop -->
+              <rect x="14" y="122" width="732" height="164" rx="10" fill="none" stroke="var(--border)" stroke-dasharray="5 4" />
+              <text x="240" y="142" font-size="12" font-weight="600" fill="var(--muted-foreground)">② agentLoop 多步工具循环 (src/agent/loop.ts · MAX_STEPS = 15)</text>
+
+              <!-- Zone 3: Compaction Pipeline -->
+              <rect x="14" y="302" width="732" height="190" rx="10" fill="none" stroke="var(--border)" stroke-dasharray="5 4" />
+              <text x="246" y="322" font-size="12" font-weight="600" fill="var(--muted-foreground)">③ 两层上下文压缩管道 (src/context/compressor.ts)</text>
+
+              <!-- EDGES -->
+              <path id="edge-ask-loop" d="M 192 70 L 234 70" fill="none" stroke="var(--muted-foreground)" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow-muted)" />
+              <path id="edge-user-loop" d="M 322 94 L 322 114 L 114 114 L 114 156" fill="none" stroke="var(--muted-foreground)" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow-muted)" />
+
+              <path id="edge-stream-events" d="M 196 184 L 238 184" fill="none" stroke="var(--muted-foreground)" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow-muted)" />
+              <path id="edge-events-push" d="M 406 184 L 448 184" fill="none" stroke="var(--muted-foreground)" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow-muted)" />
+              <path id="edge-push-check" d="M 604 184 L 638 184" fill="none" stroke="var(--muted-foreground)" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow-muted)" />
+
+              <path id="edge-tool-loopback" d="M 688 214 L 688 266 L 114 266 L 114 214" fill="none" stroke="var(--muted-foreground)" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow-muted)" />
+              <text x="348" y="258" font-size="12" fill="var(--muted-foreground)">hasToolCall === true → 继续下一步 (step++)</text>
+
+              <path id="edge-loop-store" d="M 688 156 L 688 114 L 542 114 L 542 94" fill="none" stroke="var(--muted-foreground)" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow-muted)" />
+              <text x="556" y="110" font-size="12" fill="var(--muted-foreground)">无 tool-call 退出</text>
+
+              <path id="edge-store-token" d="M 632 70 L 758 70 L 758 294 L 114 294 L 114 344" fill="none" stroke="var(--muted-foreground)" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow-muted)" />
+
+              <path id="edge-token-l1" d="M 196 376 L 244 376" fill="none" stroke="var(--muted-foreground)" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow-muted)" />
+              <text x="200" y="368" font-size="12" fill="var(--muted-foreground)">&gt;4000</text>
+
+              <path id="edge-l1-align" d="M 402 376 L 440 376" fill="none" stroke="var(--muted-foreground)" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow-muted)" />
+              <path id="edge-align-l2" d="M 588 376 L 614 376" fill="none" stroke="var(--muted-foreground)" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow-muted)" />
+
+              <path id="edge-token-skip" d="M 114 408 L 114 456 L 316 456" fill="none" stroke="var(--muted-foreground)" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow-muted)" />
+              <text x="124" y="448" font-size="12" fill="var(--muted-foreground)">&lt;= 4000 跳过压缩</text>
+
+              <path id="edge-l2-next" d="M 678 408 L 678 456 L 478 456" fill="none" stroke="var(--muted-foreground)" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow-muted)" />
+              <text x="506" y="448" font-size="12" fill="var(--muted-foreground)">更新 messages &amp; summary</text>
+
+              <path id="edge-next-ask" d="M 397 480 L 397 500 L 6 500 L 6 70 L 28 70" fill="none" stroke="var(--muted-foreground)" stroke-opacity="0.45" stroke-width="2" marker-end="url(#arrow-muted)" />
+
+              <!-- NODES -->
+              <g id="node-ask" class="node-box" data-node="ask">
+                <rect x="30" y="46" width="162" height="48" rx="8" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="111" y="67" text-anchor="middle" font-size="13" font-weight="600" fill="var(--foreground)">用户输入 (ask)</text>
+                <text x="111" y="84" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">读取指令 / 构造 userMsg</text>
+              </g>
+
+              <g id="node-push_user" class="node-box" data-node="push_user">
+                <rect x="236" y="46" width="174" height="48" rx="8" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="323" y="67" text-anchor="middle" font-size="13" font-weight="600" fill="var(--foreground)">入队 &amp; 记录起点</text>
+                <text x="323" y="84" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">push + store.append</text>
+              </g>
+
+              <g id="node-store_append" class="node-box" data-node="store_append">
+                <rect x="454" y="46" width="178" height="48" rx="8" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="543" y="67" text-anchor="middle" font-size="13" font-weight="600" fill="var(--foreground)">磁盘无损落盘</text>
+                <text x="543" y="84" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">store.appendAll(原始新消息)</text>
+              </g>
+
+              <g id="node-stream_call" class="node-box" data-node="stream_call">
+                <rect x="30" y="156" width="166" height="58" rx="8" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="113" y="179" text-anchor="middle" font-size="13" font-weight="600" fill="var(--foreground)">streamText 调用</text>
+                <text x="113" y="198" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">含步骤重试 (最多 3 次)</text>
+              </g>
+
+              <g id="node-full_stream" class="node-box" data-node="full_stream">
+                <rect x="240" y="156" width="166" height="58" rx="8" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="323" y="179" text-anchor="middle" font-size="13" font-weight="600" fill="var(--foreground)">消费 fullStream</text>
+                <text x="323" y="198" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">工具执行 + 循环检测</text>
+              </g>
+
+              <g id="node-push_resp" class="node-box" data-node="push_resp">
+                <rect x="450" y="156" width="154" height="58" rx="8" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="527" y="179" text-anchor="middle" font-size="13" font-weight="600" fill="var(--foreground)">写回 messages[]</text>
+                <text x="527" y="198" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">push(...resp) + Token预算</text>
+              </g>
+
+              <g id="node-tool_check" class="node-box" data-node="tool_check">
+                <rect x="640" y="156" width="96" height="58" rx="8" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="688" y="179" text-anchor="middle" font-size="13" font-weight="600" fill="var(--foreground)">判断退出</text>
+                <text x="688" y="198" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">hasToolCall?</text>
+              </g>
+
+              <g id="node-token_check" class="node-box" data-node="token_check">
+                <rect x="30" y="346" width="166" height="62" rx="8" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="113" y="370" text-anchor="middle" font-size="13" font-weight="600" fill="var(--foreground)">Token 阈值检查</text>
+                <text x="113" y="389" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">estimateTokens &gt; 4000?</text>
+              </g>
+
+              <g id="node-microcompact" class="node-box" data-node="microcompact">
+                <rect x="246" y="346" width="156" height="62" rx="8" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="324" y="370" text-anchor="middle" font-size="13" font-weight="600" fill="var(--foreground)">Layer 1: 轻压缩</text>
+                <text x="324" y="389" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">保留近 3 个工具结果</text>
+              </g>
+
+              <g id="node-align_split" class="node-box" data-node="align_split">
+                <rect x="442" y="346" width="146" height="62" rx="8" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="515" y="370" text-anchor="middle" font-size="13" font-weight="600" fill="var(--foreground)">user 边界对齐</text>
+                <text x="515" y="389" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">splitIdx → alignedIdx</text>
+              </g>
+
+              <g id="node-summarize" class="node-box" data-node="summarize">
+                <rect x="616" y="346" width="122" height="62" rx="8" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="677" y="370" text-anchor="middle" font-size="13" font-weight="600" fill="var(--foreground)">Layer 2: 摘要</text>
+                <text x="677" y="389" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">LLM 合并 &amp; 重组</text>
+              </g>
+
+              <g id="node-next_turn" class="node-box" data-node="next_turn">
+                <rect x="318" y="434" width="158" height="46" rx="8" fill="var(--card)" stroke="var(--border)" stroke-width="1.5" />
+                <text x="397" y="454" text-anchor="middle" font-size="13" font-weight="600" fill="var(--foreground)">进入下一轮对话</text>
+                <text x="397" y="471" text-anchor="middle" font-size="12" fill="var(--muted-foreground)">携带最新 messages[]</text>
+              </g>
+            </svg>
+          </div>
+
+          <!-- Legend -->
+          <div class="legend">
+            <span class="legend-item"><span class="dot" style="background:var(--primary)"></span>当前激活步骤</span>
+            <span class="legend-item"><span class="dot" style="background:var(--warning)"></span>Layer 1 清空工具结果</span>
+            <span class="legend-item"><span class="dot" style="background:var(--error)"></span>Layer 2 待压缩区间 (toCompress)</span>
+            <span class="legend-item"><span class="dot" style="background:var(--success)"></span>完整保留区间 (toKeep)</span>
+          </div>
+        </section>
+
+        <!-- Current Step Explanation & Code Card -->
+        <section class="card">
+          <div class="section-header" style="margin-bottom:0;">
+            <h2 id="stepTitle"></h2>
+            <code id="stepLocation" class="loc-code font-mono"></code>
+          </div>
+          <p id="stepDesc" class="narrative-desc"></p>
+          <div id="stepCallout" class="callout hidden"></div>
+          <pre id="stepCode" class="code-block font-mono"></pre>
+        </section>
+
+        <!-- Clicked Node Quick Reference -->
+        <section id="nodeInfoPanel" class="card node-info-card hidden">
+          <div class="section-header" style="margin-bottom:0;">
+            <div class="title-row">
+              <span class="pill-badge soft-badge">节点详情</span>
+              <h3 id="nodeInfoTitle"></h3>
+            </div>
+            <button id="closeNodeInfo" class="btn btn-ghost" style="padding:2px 8px;">关闭 ✕</button>
+          </div>
+          <p id="nodeInfoBody" class="node-info-body"></p>
+          <button id="jumpNodeStep" class="link-btn"></button>
+        </section>
+
+      </div>
+
+      <!-- Right: Live State Inspector -->
+      <aside class="col">
+
+        <!-- Live Metrics Card -->
+        <section class="card">
+          <div class="section-header">
+            <span class="section-title">实时上下文状态</span>
+            <span id="thresholdStatus" class="pill-badge"></span>
+          </div>
+
+          <div>
+            <div class="token-row">
+              <span class="muted-text">内存 <code class="font-mono">estimateTokens(messages)</code></span>
+              <span class="font-mono" style="font-weight:600; font-variant-numeric:tabular-nums;">
+                <span id="metricTokens">0</span>
+                <span class="muted-text" style="font-weight:400;"> / 4,000 阈值</span>
+              </span>
+            </div>
+            <div class="progress-track">
+              <div id="tokenBar" class="progress-fill"></div>
+            </div>
+          </div>
+
+          <div class="stats-grid">
+            <div class="stat-box">
+              <div class="stat-label">内存 messages</div>
+              <div id="metricMemCount" class="stat-val font-mono">0 条</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">磁盘 jsonl</div>
+              <div id="metricDiskCount" class="stat-val font-mono">0 条</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">summary 变量</div>
+              <div id="metricSummaryState" class="stat-val-sm">空 ("")</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Messages[] Live Array Inspector -->
+        <section class="card">
+          <div class="section-header">
+            <span class="section-title">内存 <code class="font-mono">messages[]</code> 数组视图</span>
+            <div class="tabs">
+              <button id="tabMessages" class="tab-btn active">消息队列</button>
+              <button id="tabSummary" class="tab-btn">摘要内容</button>
+            </div>
+          </div>
+
+          <div id="alignmentBanner" class="align-banner hidden">
+            <div class="align-title">user 边界对齐过程 (alignedIdx)</div>
+            <div id="alignmentTrail" class="font-mono"></div>
+          </div>
+
+          <div id="messagesList" class="messages-list"></div>
+
+          <div id="summaryPanel" class="hidden">
+            <div class="muted-text">
+              外部变量 <code class="font-mono">let summary</code>（保存在 <code class="font-mono">src/index.ts</code> 中，用于下次触发时的增量合并）：
+            </div>
+            <pre id="summaryContent" class="summary-pre font-mono"></pre>
+          </div>
+        </section>
+
+      </aside>
+    </div>
+  </div>
+
+  <script>
+    const M = {
+      t1_u:   { role: 'user',      tag: 'Turn 1', chars: 30,    preview: '看看 src/agent 里有什么文件，再读下 src/agent/loop.ts', payload: '{ role: "user", content: "看看 src/agent 里有什么文件，再读下 src/agent/loop.ts" }' },
+      t1_c1:  { role: 'assistant', tag: 'tool-call', chars: 0,  preview: 'call list_directory({ path: "src/agent" })', payload: '{ role: "assistant", content: [{ type: "tool-call", toolCallId: "c1", toolName: "list_directory", input: { path: "src/agent" } }] }' },
+      t1_r1:  { role: 'tool',      tag: 'list_directory', chars: 160, preview: '[FILE] loop.ts, loop-detection.ts, retry.ts ... (160 chars)', payload: '{ role: "tool", content: [{ type: "tool-result", toolCallId: "c1", toolName: "list_directory", output: { type: "text", value: "loop.ts\\nloop-detection.ts\\nretry.ts" } }] }' },
+      t1_r1_c:{ role: 'tool',      tag: 'list_directory · 已清理', chars: 21, cleared: true, preview: '[tool result cleared]', payload: '{ role: "tool", content: [{ type: "tool-result", toolCallId: "c1", toolName: "list_directory", output: { type: "text", value: "[tool result cleared]" } }] }' },
+      t1_c2:  { role: 'assistant', tag: 'tool-call', chars: 0,  preview: 'call read_file({ path: "src/agent/loop.ts" })', payload: '{ role: "assistant", content: [{ type: "tool-call", toolCallId: "c2", toolName: "read_file", input: { path: "src/agent/loop.ts" } }] }' },
+      t1_r2:  { role: 'tool',      tag: 'read_file', chars: 4400, preview: 'src/agent/loop.ts 全文 141 行 (4,400 chars / ~1,100 tok)', payload: '{ role: "tool", content: [{ type: "tool-result", toolCallId: "c2", toolName: "read_file", output: { type: "text", value: "import { streamText ... } // 4,400 chars" } }] }' },
+      t1_r2_c:{ role: 'tool',      tag: 'read_file · 已清理', chars: 21, cleared: true, preview: '[tool result cleared]', payload: '{ role: "tool", content: [{ type: "tool-result", toolCallId: "c2", toolName: "read_file", output: { type: "text", value: "[tool result cleared]" } }] }' },
+      t1_a:   { role: 'assistant', tag: 'text', chars: 250,     preview: 'src/agent 目录包含 loop.ts、loop-detection.ts 和 retry.ts，loop.ts 实现了 MAX_STEPS=15 的主循环...', payload: '{ role: "assistant", content: [{ type: "text", text: "src/agent 目录包含 loop.ts..." }] }' },
+
+      t2_u:   { role: 'user',      tag: 'Turn 2', chars: 34,    preview: '搜索下 summarize 在哪调用，再读下 src/context/compressor.ts', payload: '{ role: "user", content: "搜索下 summarize 在哪调用，再读下 src/context/compressor.ts" }' },
+      t2_c1:  { role: 'assistant', tag: 'tool-call', chars: 0,  preview: 'call grep({ pattern: "summarize", path: "src" })', payload: '{ role: "assistant", content: [{ type: "tool-call", toolCallId: "c3", toolName: "grep", input: { pattern: "summarize", path: "src" } }] }' },
+      t2_r1:  { role: 'tool',      tag: 'grep', chars: 480,     preview: 'src/index.ts:303, 370; src/context/compressor.ts:114 (480 chars)', payload: '{ role: "tool", content: [{ type: "tool-result", toolCallId: "c3", toolName: "grep", output: { type: "text", value: "src/index.ts:303 ... (480 chars)" } }] }' },
+      t2_r1_c:{ role: 'tool',      tag: 'grep · 已清理', chars: 21, cleared: true, preview: '[tool result cleared]', payload: '{ role: "tool", content: [{ type: "tool-result", toolCallId: "c3", toolName: "grep", output: { type: "text", value: "[tool result cleared]" } }] }' },
+      t2_c2:  { role: 'assistant', tag: 'tool-call', chars: 0,  preview: 'call read_file({ path: "src/context/compressor.ts" })', payload: '{ role: "assistant", content: [{ type: "tool-call", toolCallId: "c4", toolName: "read_file", input: { path: "src/context/compressor.ts" } }] }' },
+      t2_r2:  { role: 'tool',      tag: 'read_file', chars: 5600, preview: 'src/context/compressor.ts 全文 195 行 (5,600 chars / ~1,400 tok)', payload: '{ role: "tool", content: [{ type: "tool-result", toolCallId: "c4", toolName: "read_file", output: { type: "text", value: "export function microcompact ... // 5,600 chars" } }] }' },
+      t2_a:   { role: 'assistant', tag: 'text', chars: 280,     preview: 'summarize 在 src/index.ts 启动演示与对话末尾被调用，compressor.ts 实现了两层压缩...', payload: '{ role: "assistant", content: [{ type: "text", text: "summarize 在 src/index.ts 被调用..." }] }' },
+
+      t3_u:   { role: 'user',      tag: 'Turn 3', chars: 30,    preview: '读一下 src/index.ts，看看压缩是怎么接入主循环的', payload: '{ role: "user", content: "读一下 src/index.ts，看看压缩是怎么接入主循环的" }' },
+      t3_c1:  { role: 'assistant', tag: 'tool-call', chars: 0,  preview: 'call read_file({ path: "src/index.ts" })', payload: '{ role: "assistant", content: [{ type: "tool-call", toolCallId: "c5", toolName: "read_file", input: { path: "src/index.ts" } }] }' },
+      t3_r1:  { role: 'tool',      tag: 'read_file', chars: 10800, preview: 'src/index.ts 全文 388 行 (10,800 chars / ~2,700 tok)', payload: '{ role: "tool", content: [{ type: "tool-result", toolCallId: "c5", toolName: "read_file", output: { type: "text", value: "import ... // 10,800 chars" } }] }' },
+      t3_a:   { role: 'assistant', tag: 'text', chars: 320,     preview: '在 src/index.ts 第 362-378 行，每轮 agentLoop 结束且 >4000 tokens 后依次调用 microcompact 和 summarize。', payload: '{ role: "assistant", content: [{ type: "text", text: "在 src/index.ts 第 362-378 行..." }] }' },
+
+      sum1:   { role: 'summary',   tag: '压缩摘要 #1', chars: 260, summary: true, preview: '[以下是之前对话的压缩摘要] 已查看 src/agent 目录并阅读 src/agent/loop.ts (MAX_STEPS=15)...', payload: '{ role: "user", content: "[以下是之前对话的压缩摘要]\\n\\n## 用户意图\\n了解 src/agent 目录结构与 agentLoop 实现...\\n\\n[摘要结束，以下是最近的对话]" }' },
+
+      t4_u:   { role: 'user',      tag: 'Turn 4', chars: 38,    preview: '帮我把 src/agent/loop.ts 里的 MAX_STEPS 改成 20', payload: '{ role: "user", content: "帮我把 src/agent/loop.ts 里的 MAX_STEPS 改成 20" }' },
+      t4_c1:  { role: 'assistant', tag: 'tool-call', chars: 0,  preview: 'call edit_file({ path: "src/agent/loop.ts", MAX_STEPS: 15 -> 20 })', payload: '{ role: "assistant", content: [{ type: "tool-call", toolCallId: "c6", toolName: "edit_file", input: { path: "src/agent/loop.ts" } }] }' },
+      t4_r1:  { role: 'tool',      tag: 'edit_file', chars: 120, preview: 'Successfully updated src/agent/loop.ts (MAX_STEPS = 20)', payload: '{ role: "tool", content: [{ type: "tool-result", toolCallId: "c6", toolName: "edit_file", output: { type: "text", value: "Successfully updated src/agent/loop.ts" } }] }' },
+      t4_a:   { role: 'assistant', tag: 'text', chars: 180,     preview: '已将 src/agent/loop.ts 第 11 行的 MAX_STEPS 从 15 修改为 20。', payload: '{ role: "assistant", content: [{ type: "text", text: "已将 MAX_STEPS 修改为 20。" }] }' },
+
+      sum2:   { role: 'summary',   tag: '增量合并摘要 #2', chars: 360, summary: true, preview: '[以下是之前对话的压缩摘要] 合并 Turn 1 (loop.ts) + Turn 2 (grep & compressor.ts 两层压缩机制)...', payload: '{ role: "user", content: "[以下是之前对话的压缩摘要]\\n\\n## 用户意图\\n排查 agentLoop 与两层压缩逻辑并调整配置...\\n\\n[摘要结束，以下是最近的对话]" }' },
+    };
+
+    const SUMMARY_TEXT_1 = `## 用户意图
+了解 src/agent 目录结构及 agentLoop 多步执行流程。
+
+## 已完成的操作
+- 调用 list_directory 查看 src/agent 目录
+- 调用 read_file 读取 src/agent/loop.ts
+
+## 关键发现
+- src/agent 包含 loop.ts、loop-detection.ts、retry.ts
+- agentLoop 使用 while(step < MAX_STEPS) 循环，默认 MAX_STEPS = 15，MAX_RETRIES = 3
+
+## 当前状态
+已完成 agentLoop 结构梳理，准备继续了解上下文压缩模块。
+
+## 需要保留的细节
+- 文件路径：src/agent/loop.ts、src/agent/loop-detection.ts、src/agent/retry.ts
+- 常量：MAX_STEPS = 15，MAX_RETRIES = 3`;
+
+    const SUMMARY_TEXT_2 = `## 用户意图
+梳理 agentLoop 与两层上下文压缩机制，并调整 agentLoop 步数配置。
+
+## 已完成的操作
+- 读取 src/agent/loop.ts（Turn 1）
+- grep 搜索 summarize 调用点并读取 src/context/compressor.ts（Turn 2）
+
+## 关键发现
+- Layer 1 microcompact 保留最近 3 个工具结果，清理 CLEARABLE_TOOLS 中的旧 output
+- Layer 2 summarize 按 KEEP_RECENT_MESSAGES = 6 切分并向前对齐到 user 边界，调用 LLM 生成 5 段摘要
+- summarize 在 src/index.ts 中于每轮对话结束且 tokens > 4000 时触发
+
+## 当前状态
+正结合 src/index.ts 检查接入点并修改 loop.ts 配置。
+
+## 需要保留的细节
+- src/agent/loop.ts (MAX_STEPS)、src/context/compressor.ts (CONTEXT_TOKEN_THRESHOLD = 300, KEEP_RECENT_MESSAGES = 6)`;
+
+    const STAGES = [
+      {
+        pill: '1. T1 输入',
+        phase: 'Turn 1 · 主循环入口',
+        title: '用户输入第 1 轮问题，入队并写入 SessionStore',
+        location: 'src/index.ts:L351-L356',
+        desc: '用户提问“看看 src/agent 里有什么文件，再读下 src/agent/loop.ts”。主循环先把 userMsg 推入内存 messages[]，立刻追加到磁盘 .sessions/default.jsonl，记下 beforeLen = 1，随后把同一个 messages 数组引用传给 agentLoop。',
+        activeNodes: ['ask', 'push_user'],
+        activeEdges: ['edge-ask-loop', 'edge-user-loop'],
+        code: `const userMsg: ModelMessage = { role: "user", content: trimmed };\nmessages.push(userMsg);          // messages.length = 1\nstore.append(userMsg);           // 立即写入 .sessions/default.jsonl\nconst beforeLen = messages.length;\nawait agentLoop(model, registry, messages, SYSTEM);`,
+        diskCount: 1,
+        summaryState: '空 ("")',
+        summaryText: '',
+        messages: [ { ...M.t1_u, isNew: true } ]
+      },
+      {
+        pill: '2. T1 Step 1',
+        phase: 'Turn 1 · agentLoop Step 1',
+        title: 'agentLoop Step 1：调用 list_directory，hasToolCall = true 继续循环',
+        location: 'src/agent/loop.ts:L43-L135',
+        desc: 'streamText 发送 [0] 给模型。fullStream 依次收到 tool-call (list_directory) 和工具执行后的 tool-result，期间同步执行循环检测 detect()。本步结束时把 stepResponse.messages ([1] tool-call + [2] tool-result) 推入 messages[]。因为 hasToolCall 为 true，不退出 while，进入 Step 2。',
+        activeNodes: ['stream_call', 'full_stream', 'push_resp', 'tool_check'],
+        activeEdges: ['edge-stream-events', 'edge-events-push', 'edge-push-check', 'edge-tool-loopback'],
+        code: `// Step 1 结束后：\nmessages.push(...stepResponse!.messages); // 追加 [1] assistant(call) + [2] tool(result)\nbudget.used += inp + out;\nif (!hasToolCall) break;                  // hasToolCall=true，继续 Step 2！`,
+        diskCount: 1,
+        summaryState: '空 ("")',
+        summaryText: '',
+        messages: [ M.t1_u, { ...M.t1_c1, isNew: true }, { ...M.t1_r1, isNew: true } ]
+      },
+      {
+        pill: '3. T1 Step 2',
+        phase: 'Turn 1 · agentLoop Step 2',
+        title: 'agentLoop Step 2：读取 src/agent/loop.ts (4,400 chars)',
+        location: 'src/agent/loop.ts:L43-L135',
+        desc: 'Step 2 带着 [0..2] 再次调用 streamText。模型看到目录内容后发起 read_file("src/agent/loop.ts")，返回 4,400 字符的大段代码。写回 [3] 和 [4] 后，hasToolCall 仍为 true，循环继续进入 Step 3。',
+        activeNodes: ['stream_call', 'full_stream', 'push_resp', 'tool_check'],
+        activeEdges: ['edge-stream-events', 'edge-events-push', 'edge-push-check', 'edge-tool-loopback'],
+        code: `// Step 2: 模型拿到 list_directory 结果，决定继续 read_file\n// tool-call: read_file({ path: "src/agent/loop.ts" })\n// tool-result: 4,400 chars (~1,100 tokens)\n// hasToolCall = true → 再次回环进入 Step 3`,
+        diskCount: 1,
+        summaryState: '空 ("")',
+        summaryText: '',
+        messages: [ M.t1_u, M.t1_c1, M.t1_r1, { ...M.t1_c2, isNew: true }, { ...M.t1_r2, isNew: true } ]
+      },
+      {
+        pill: '4. T1 结束检查',
+        phase: 'Turn 1 · 落盘 & 阈值未触发',
+        title: 'agentLoop Step 3 输出纯文本退出 → 落盘 → 检查 Token (1,210 <= 4,000)',
+        location: 'src/index.ts:L358-L364',
+        desc: 'Step 3 模型直接输出文本回答 [5]，没有工具调用（hasToolCall = false），跳出 agentLoop。回到 index.ts 后，先用 store.appendAll(messages.slice(1)) 把 [1..5] 落盘，再计算 estimateTokens = 1,210，未超过 4,000，跳过压缩进入下一轮。',
+        activeNodes: ['tool_check', 'store_append', 'token_check', 'next_turn'],
+        activeEdges: ['edge-loop-store', 'edge-store-token', 'edge-token-skip', 'edge-next-ask'],
+        code: `const newMessages = messages.slice(beforeLen); // [1..5]\nstore.appendAll(newMessages);                  // 磁盘共 6 条\nconst currentTokens = estimateTokens(messages);// 1,210 tokens\nif (currentTokens > 4000) { /* 未触发 */ }`,
+        diskCount: 6,
+        summaryState: '空 ("")',
+        summaryText: '',
+        messages: [ M.t1_u, M.t1_c1, M.t1_r1, M.t1_c2, M.t1_r2, { ...M.t1_a, isNew: true } ]
+      },
+      {
+        pill: '5. T2 完成',
+        phase: 'Turn 2 · 累积上下文',
+        title: '第 2 轮：grep + read_file(compressor.ts) 结束，Token 涨至 2,809',
+        location: 'src/index.ts:L351-L363',
+        desc: '第 2 轮在 agentLoop 内走了 3 步（grep → read_file 5,600 chars → 文本回答），新增 [6..11] 共 6 条消息并全部写入磁盘。目前内存 12 条消息、估算 2,809 tokens，仍未超过 4,000，暂不触发压缩。',
+        activeNodes: ['store_append', 'token_check', 'next_turn'],
+        activeEdges: ['edge-store-token', 'edge-token-skip'],
+        code: `// Turn 2 新增 6 条消息 ([6..11])，累计 12 条\n// estimateTokens(messages) = ceil(11,234 / 4) = 2,809 tokens\n// 2,809 <= 4,000 → 跳过压缩，继续等待第 3 轮`,
+        diskCount: 12,
+        summaryState: '空 ("")',
+        summaryText: '',
+        messages: [
+          M.t1_u, M.t1_c1, M.t1_r1, M.t1_c2, M.t1_r2, M.t1_a,
+          { ...M.t2_u, isNew: true }, { ...M.t2_c1, isNew: true }, { ...M.t2_r1, isNew: true },
+          { ...M.t2_c2, isNew: true }, { ...M.t2_r2, isNew: true }, { ...M.t2_a, isNew: true }
+        ]
+      },
+      {
+        pill: '6. T3 触发阈值 🔥',
+        phase: 'Turn 3 · 触发压缩条件',
+        title: '第 3 轮读入 src/index.ts (10,800 chars)，Token 飙升至 5,596 > 4,000！',
+        location: 'src/index.ts:L358-L364',
+        desc: 'Turn 3 读取了完整的 src/index.ts 后退出 agentLoop。注意执行顺序：先执行 store.appendAll() 将原始 [13..15] 完整存入磁盘（共 16 条），然后 estimateTokens(messages) = 5,596 > 4,000，正式触发两层压缩！',
+        callout: { type: 'err', text: '关键点：磁盘持久化发生在压缩之前！因此 .sessions/default.jsonl 永远保留无损原始记录，压缩只作用于内存中的 messages[]。' },
+        activeNodes: ['store_append', 'token_check'],
+        activeEdges: ['edge-loop-store', 'edge-store-token', 'edge-token-l1'],
+        code: `store.appendAll(messages.slice(beforeLen)); // 磁盘共 16 条原始消息\nconst currentTokens = estimateTokens(messages); // 5,596 tokens\nif (currentTokens > 4000) { // TRUE! 进入 Layer 1 & Layer 2\n  console.log("[压缩检查] ~5596 tokens, 触发压缩...");\n}`,
+        diskCount: 16,
+        summaryState: '空 ("")',
+        summaryText: '',
+        messages: [
+          M.t1_u, M.t1_c1, M.t1_r1, M.t1_c2, M.t1_r2, M.t1_a,
+          M.t2_u, M.t2_c1, M.t2_r1, M.t2_c2, M.t2_r2, M.t2_a,
+          { ...M.t3_u, isNew: true }, { ...M.t3_c1, isNew: true }, { ...M.t3_r1, isNew: true }, { ...M.t3_a, isNew: true }
+        ]
+      },
+      {
+        pill: '7. Layer 1 轻压缩',
+        phase: 'Layer 1 · microcompact (零成本)',
+        title: 'Layer 1 microcompact：保留最近 3 个工具结果，清空 [2] 与 [4]',
+        location: 'src/context/compressor.ts:L39-L76',
+        desc: '扫描全部 role === "tool" 的索引：[2, 4, 8, 10, 14]（共 5 个）。保留最后 KEEP_RECENT_TOOL_RESULTS = 3 个（[8], [10], [14]），把更早且在 CLEARABLE_TOOLS 白名单里的 [2] 和 [4] 的 output 替换为 "[tool result cleared]"。不调 LLM，立省 1,129 tokens！',
+        callout: { type: 'warn', text: '为什么要保留空的 tool 消息壳子？因为对应的 [1]/[3] assistant(tool-call) 还在队列里，必须保持 toolCallId 一一配对，否则 OpenAI / AI SDK 会报协议格式错误。' },
+        activeNodes: ['microcompact'],
+        activeEdges: ['edge-token-l1', 'edge-l1-align'],
+        code: `const toolResultIndices = [2, 4, 8, 10, 14]; // 共 5 个 tool 消息\nconst toClear = toolResultIndices.slice(0, 5 - 3); // [2, 4]\n// [2] list_directory ∈ CLEARABLE_TOOLS → output = "[tool result cleared]"\n// [4] read_file      ∈ CLEARABLE_TOOLS → output = "[tool result cleared]"\n// 内存 token: 5,596 → 4,467 (cleared = 2)`,
+        diskCount: 16,
+        summaryState: '空 ("")',
+        summaryText: '',
+        messages: [
+          M.t1_u, M.t1_c1, { ...M.t1_r1_c, highlight: 'cleared' }, M.t1_c2, { ...M.t1_r2_c, highlight: 'cleared' }, M.t1_a,
+          M.t2_u, M.t2_c1, { ...M.t2_r1, badgeNote: '近3保留' }, M.t2_c2, { ...M.t2_r2, badgeNote: '近3保留' }, M.t2_a,
+          M.t3_u, M.t3_c1, { ...M.t3_r1, badgeNote: '近3保留' }, M.t3_a
+        ]
+      },
+      {
+        pill: '8. Layer 2 边界对齐',
+        phase: 'Layer 2 · user 边界对齐',
+        title: 'Layer 2 切分对齐：splitIdx = 10 落在 tool 上，向前游走对齐到 [6] user',
+        location: 'src/context/compressor.ts:L127-L139',
+        desc: '经过 Layer 1 后仍有 4,467 tokens（>= 300）且 16 条消息（> 6），进入 summarize。先算 splitIdx = 16 - 6 = 10，但 messages[10] 是 Turn 2 的 tool 结果，不能从工具调用中间切断！while 循环向前找最近的 user 消息：10(tool) → 9(call) → 8(tool) → 7(call) → 6(user)，最终 alignedIdx = 6！',
+        callout: { type: 'info', text: '切分结果：红色区域 toCompress = [0..5]（完整 Turn 1）送去 LLM 摘要；绿色区域 toKeep = [6..15]（完整 Turn 2 + Turn 3，共 10 条）原封不动保留。' },
+        alignmentTrail: 'splitIdx = 16 - 6 = 10 (tool) → 9 (assistant) → 8 (tool) → 7 (assistant) → alignedIdx = 6 (user ✓)',
+        activeNodes: ['align_split'],
+        activeEdges: ['edge-l1-align', 'edge-align-l2'],
+        code: `const splitIdx = Math.max(0, messages.length - 6); // 16 - 6 = 10\nlet alignedIdx = splitIdx;\nwhile (alignedIdx > 0 && messages[alignedIdx].role !== "user") {\n  alignedIdx--; // 10 -> 9 -> 8 -> 7 -> 6\n}\nconst toCompress = messages.slice(0, 6); // Turn 1\nconst toKeep     = messages.slice(6);    // Turn 2 + Turn 3`,
+        diskCount: 16,
+        summaryState: '空 ("")',
+        summaryText: '',
+        messages: [
+          { ...M.t1_u, zone: 'compress' }, { ...M.t1_c1, zone: 'compress' }, { ...M.t1_r1_c, zone: 'compress' },
+          { ...M.t1_c2, zone: 'compress' }, { ...M.t1_r2_c, zone: 'compress' }, { ...M.t1_a, zone: 'compress' },
+          { ...M.t2_u, zone: 'keep', badgeNote: 'alignedIdx=6' }, { ...M.t2_c1, zone: 'keep' }, { ...M.t2_r1, zone: 'keep' },
+          { ...M.t2_c2, zone: 'keep' }, { ...M.t2_r2, zone: 'keep', badgeNote: '原 splitIdx=10' }, { ...M.t2_a, zone: 'keep' },
+          { ...M.t3_u, zone: 'keep' }, { ...M.t3_c1, zone: 'keep' }, { ...M.t3_r1, zone: 'keep' }, { ...M.t3_a, zone: 'keep' }
+        ]
+      },
+      {
+        pill: '9. Layer 2 摘要重组',
+        phase: 'Layer 2 · LLM 摘要 & 数组重组',
+        title: 'generateText 生成 5 段结构化摘要，messages[] 变为 [summary, ...toKeep]',
+        location: 'src/context/compressor.ts:L166-L188',
+        desc: '把 toCompress ([0..5]) 序列化为文本（tool-call 略过，已清理工具显示 [tool result cleared]），用 COMPRESS_PROMPT 调用 generateText 生成 800 字以内 5 段摘要，包成一条 role: "user" 的 summaryMessage 放在队首，拼上 toKeep。数组从 16 条减为 11 条，同时更新内存 summary 变量。',
+        callout: { type: 'ok', text: '注意看 Token 变化：此次压缩只压掉了已被 Layer 1 清空的 Turn 1（322 字 → 260 字），Turn 2 和 Turn 3 的大文件仍在 toKeep 里（~4,451 tokens），所以等第 4 轮到来时还会继续向前滚动！' },
+        activeNodes: ['summarize', 'next_turn'],
+        activeEdges: ['edge-align-l2', 'edge-l2-next', 'edge-next-ask'],
+        code: `const summaryMessage: ModelMessage = {\n  role: "user",\n  content: "[以下是之前对话的压缩摘要]\\n\\n" + summary + "\\n\\n[摘要结束，以下是最近的对话]"\n};\nmessages = [summaryMessage, ...toKeep]; // 16 条 → 11 条\nsummary  = comp2.summary;               // 留给下次增量合并`,
+        diskCount: 16,
+        summaryState: '已生成 (#1)',
+        summaryText: SUMMARY_TEXT_1,
+        messages: [
+          { ...M.sum1, isNew: true, zone: 'summary' },
+          M.t2_u, M.t2_c1, M.t2_r1, M.t2_c2, M.t2_r2, M.t2_a,
+          M.t3_u, M.t3_c1, M.t3_r1, M.t3_a
+        ]
+      },
+      {
+        pill: '10. T4 压缩后流转',
+        phase: 'Turn 4 · 携带摘要继续对话',
+        title: '压缩后流转：第 4 轮带着“[0] 摘要 + 最近两轮”进入 agentLoop 修改代码',
+        location: 'src/index.ts:L351-L359',
+        desc: '用户要求“把 src/agent/loop.ts 的 MAX_STEPS 改成 20”。新消息追加为 [11]，进入 agentLoop 后，模型通过 [0] 的摘要依然清楚 loop.ts 的结构和常量位置，直接调用 edit_file 完成修改并回复，追加 [12..14]（内存共 15 条，磁盘累计 20 条原始消息）。',
+        activeNodes: ['ask', 'push_user', 'stream_call', 'full_stream', 'push_resp', 'store_append'],
+        activeEdges: ['edge-ask-loop', 'edge-user-loop', 'edge-stream-events', 'edge-events-push', 'edge-loop-store'],
+        code: `// 此时 streamText 收到的 messages 结构：\n// [0]     user: Turn 1 结构化摘要 (保留了 src/agent/loop.ts 等细节)\n// [1..10] Turn 2 + Turn 3 完整对话\n// [11]    user: "帮我把 src/agent/loop.ts 里的 MAX_STEPS 改成 20"\n// agentLoop 完成后新增 [12] call, [13] edit_file, [14] text`,
+        diskCount: 20,
+        summaryState: '已生成 (#1)',
+        summaryText: SUMMARY_TEXT_1,
+        messages: [
+          { ...M.sum1, zone: 'summary' },
+          M.t2_u, M.t2_c1, M.t2_r1, M.t2_c2, M.t2_r2, M.t2_a,
+          M.t3_u, M.t3_c1, M.t3_r1, M.t3_a,
+          { ...M.t4_u, isNew: true }, { ...M.t4_c1, isNew: true }, { ...M.t4_r1, isNew: true }, { ...M.t4_a, isNew: true }
+        ]
+      },
+      {
+        pill: '11. 二次滚动压缩',
+        phase: 'Turn 4 结束 · 增量滚动摘要',
+        title: '二次触发压缩：Layer 1 清 grep → Layer 2 合并旧摘要 + Turn 2，降至 2,980 tokens！',
+        location: 'src/context/compressor.ts:L166-L188',
+        desc: '第 4 轮结束后内存 15 条消息约 4,536 tokens (> 4,000) 再次触发：Layer 1 保留近 3 个工具 ([5], [9], [13]) 并清空 [3] grep；Layer 2 从 splitIdx = 15 - 6 = 9 向前对齐到 alignedIdx = 7 (Turn 3 user)，把旧摘要 + Turn 2 (含 5,600 字 compressor.ts) 合并成新的增量摘要 #2！最终只剩 9 条、~2,980 tokens，成功回到阈值以下。',
+        callout: { type: 'ok', text: '增量合并机制：当 existingSummary 非空时，Prompt 会同时拼入“## 已有摘要（上一次压缩的结果）”和“## 需要压缩的新对话”，实现滚动记忆不丢失早期关键信息。' },
+        alignmentTrail: '15 条 → splitIdx = 9 (tool: index.ts) → 8 (assistant) → alignedIdx = 7 (Turn 3 user ✓)',
+        activeNodes: ['token_check', 'microcompact', 'align_split', 'summarize', 'next_turn'],
+        activeEdges: ['edge-token-l1', 'edge-l1-align', 'edge-align-l2', 'edge-l2-next'],
+        code: `const userPrompt = existingSummary\n  ? "## 已有摘要（上一次压缩的结果）\\n\\n" + existingSummary\n    + "\\n\\n## 需要压缩的新对话\\n\\n" + conversationText\n  : conversationText;\n// 压缩后：[0] 合并摘要(T1+T2) + [1..4] Turn 3 + [5..8] Turn 4\n// 内存: 15 条 (~4,536 tok) → 9 条 (~2,980 tok < 4,000 ✓)`,
+        diskCount: 20,
+        summaryState: '增量合并 (#2)',
+        summaryText: SUMMARY_TEXT_2,
+        messages: [
+          { ...M.sum2, isNew: true, zone: 'summary' },
+          M.t3_u, M.t3_c1, M.t3_r1, M.t3_a,
+          M.t4_u, M.t4_c1, M.t4_r1, M.t4_a
+        ]
+      },
+      {
+        pill: '12. 4个代码注意点',
+        phase: '代码审视 · 当前实现细节',
+        title: '当前代码改动中值得关注的 4 个真实边界细节',
+        location: 'src/index.ts · src/context/compressor.ts',
+        desc: '1) 演示阶段结束后 index.ts:L321 清空了 messages = []，但没重置 summary = ""，会导致模拟历史摘要混入真实对话；2) 二次压缩时 messages[0] 与 existingSummary 会重复传入同一份旧摘要；3) 外层阈值 4000 与内层 300 不统一，Layer 1 压够后仍会触发 Layer 2；4) 压缩仅在 agentLoop 外触发，单轮多步读大文件途中不会压缩。',
+        callout: { type: 'warn', text: '建议优先修复第 1 点（index.ts:L321 补上 summary = ""）与第 2 点（序列化 toCompress 时跳过已有 summaryMessage 或去掉重复拼接）。' },
+        activeNodes: ['token_check', 'microcompact', 'summarize'],
+        activeEdges: ['edge-token-l1', 'edge-l1-align', 'edge-align-l2'],
+        code: `// src/index.ts:L321 建议补一行：\nmessages = [];\nsummary = ""; // ← 防止启动演示的摘要污染后续真实对话\n\n// src/index.ts:L370 若希望 Layer 1 压到 4000 以下就跳过 LLM 摘要：\nif (estimateTokens(messages) > 4000) {\n  const comp2 = await summarize(model, messages, summary);\n}`,
+        diskCount: 20,
+        summaryState: '增量合并 (#2)',
+        summaryText: SUMMARY_TEXT_2,
+        messages: [
+          { ...M.sum2, zone: 'summary' },
+          M.t3_u, M.t3_c1, M.t3_r1, M.t3_a,
+          M.t4_u, M.t4_c1, M.t4_r1, M.t4_a
+        ]
+      }
+    ];
+
+    const NODE_INFO = {
+      ask:          { title: '用户输入 (ask)', body: '位于 src/index.ts:L341-L350。通过 readline 读取用户输入，trim 后检查是否为空或 exit，然后封装为 ModelMessage。', jumpStep: 0 },
+      push_user:    { title: '入队与起点记录', body: '位于 src/index.ts:L351-L355。把 userMsg push 进内存 messages[]，并调用 store.append(userMsg) 立即写入 .sessions/default.jsonl，同时记录 beforeLen 供后续切片持久化。', jumpStep: 0 },
+      store_append: { title: '磁盘无损落盘 (SessionStore)', body: '位于 src/index.ts:L358-L359 与 src/session/store.ts:L39-L43。agentLoop 返回后立刻把本轮新增的原始消息追加到 .jsonl 文件，发生在压缩之前，确保磁盘日志不丢信息。', jumpStep: 5 },
+      stream_call:  { title: 'streamText 与步骤级重试', body: '位于 src/agent/loop.ts:L41-L50、L98-L110。每次 step 将完整的 system + tools + 当前 messages[] 发送给模型，外层包裹最多 MAX_RETRIES=3 次指数退避重试。', jumpStep: 1 },
+      full_stream:  { title: '消费 fullStream 与循环检测', body: '位于 src/agent/loop.ts:L52-L93。监听 text-delta / tool-call / tool-result。遇到 tool-call 时调用 detect() 检查是否陷入死循环：warning 注入系统提醒，critical 直接标记 shouldBreak 终止。', jumpStep: 1 },
+      push_resp:    { title: '写回响应与 Token 预算', body: '位于 src/agent/loop.ts:L117-L128。将 stepResponse.messages（可能是 [assistant(call), tool(result)] 或 [assistant(text)]）追加进 messages[]，并累加 stepUsage 到 budget.used。', jumpStep: 2 },
+      tool_check:   { title: '判断继续还是退出 agentLoop', body: '位于 src/agent/loop.ts:L130-L136。若本步没有工具调用 (!hasToolCall) 则 break 结束本轮；若有工具调用则回到 while 顶部继续下一步，最多 MAX_STEPS = 15 步。', jumpStep: 3 },
+      token_check:  { title: '压缩阈值检查 (> 4000)', body: '位于 src/index.ts:L362-L364 与 src/context/compressor.ts:L8-L24。按每 4 字符 ≈ 1 token 估算内存 messages[] 长度，超过 4000 才触发两层压缩。', jumpStep: 5 },
+      microcompact: { title: 'Layer 1: microcompact (轻压缩)', body: '位于 src/context/compressor.ts:L28-L76。零 LLM 成本！找出所有 role="tool" 消息，保留最近 3 条，其余命中 CLEARABLE_TOOLS 白名单的把 output 替换为 "[tool result cleared]"，保留 toolCallId 合法配对。', jumpStep: 6 },
+      align_split:  { title: 'Layer 2: user 边界对齐', body: '位于 src/context/compressor.ts:L127-L139。默认保留末尾 KEEP_RECENT_MESSAGES=6 条，然后从 splitIdx 向前游走直到 role === "user"，防止从 tool-call 和 tool-result 中间切开破坏上下文结构。', jumpStep: 7 },
+      summarize:    { title: 'Layer 2: LLM 摘要与重组', body: '位于 src/context/compressor.ts:L141-L192。把 toCompress（以及已有 existingSummary）用 COMPRESS_PROMPT 发给 generateText，生成 800 字以内 5 段摘要，包成 user 消息拼回 [summaryMessage, ...toKeep]。失败时自动降级返回原数组。', jumpStep: 8 },
+      next_turn:    { title: '流转至下一轮对话', body: '位于 src/index.ts:L380。递归调用 ask() 等待下次输入。内存 messages[] 已经更新为压缩后的紧凑数组，下一轮 agentLoop 将直接基于新上下文继续推理。', jumpStep: 9 }
+    };
+
+    let currentIdx = 0;
+    let playTimer = null;
+    let expandedMsgIndices = new Set();
+
+    const stepStrip = document.getElementById('stepStrip');
+    const btnPrev = document.getElementById('btnPrev');
+    const btnNext = document.getElementById('btnNext');
+    const btnPlay = document.getElementById('btnPlay');
+    const btnReset = document.getElementById('btnReset');
+    const btnTheme = document.getElementById('btnTheme');
+    const phaseBadge = document.getElementById('phaseBadge');
+    const stepTitle = document.getElementById('stepTitle');
+    const stepLocation = document.getElementById('stepLocation');
+    const stepDesc = document.getElementById('stepDesc');
+    const stepCallout = document.getElementById('stepCallout');
+    const stepCode = document.getElementById('stepCode');
+    const metricTokens = document.getElementById('metricTokens');
+    const tokenBar = document.getElementById('tokenBar');
+    const thresholdStatus = document.getElementById('thresholdStatus');
+    const metricMemCount = document.getElementById('metricMemCount');
+    const metricDiskCount = document.getElementById('metricDiskCount');
+    const metricSummaryState = document.getElementById('metricSummaryState');
+    const alignmentBanner = document.getElementById('alignmentBanner');
+    const alignmentTrail = document.getElementById('alignmentTrail');
+    const messagesList = document.getElementById('messagesList');
+    const summaryPanel = document.getElementById('summaryPanel');
+    const summaryContent = document.getElementById('summaryContent');
+    const tabMessages = document.getElementById('tabMessages');
+    const tabSummary = document.getElementById('tabSummary');
+    const nodeInfoPanel = document.getElementById('nodeInfoPanel');
+    const nodeInfoTitle = document.getElementById('nodeInfoTitle');
+    const nodeInfoBody = document.getElementById('nodeInfoBody');
+    const jumpNodeStep = document.getElementById('jumpNodeStep');
+    const closeNodeInfo = document.getElementById('closeNodeInfo');
+
+    function calcTokens(msgs) {
+      const chars = msgs.reduce((acc, m) => acc + (m.chars || 0), 0);
+      return Math.ceil(chars / 4);
+    }
+
+    function renderStepPills() {
+      stepStrip.innerHTML = STAGES.map((st, idx) => {
+        const cls = idx === currentIdx ? 'active' : idx < currentIdx ? 'visited' : '';
+        return `<button data-step="${idx}" class="step-pill ${cls}">${st.pill}</button>`;
+      }).join('');
+
+      stepStrip.querySelectorAll('button').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          stopPlay();
+          currentIdx = Number(btn.dataset.step);
+          expandedMsgIndices.clear();
+          render();
+        });
+      });
+
+      const activeBtn = stepStrip.querySelector(`button[data-step="${currentIdx}"]`);
+      if (activeBtn) {
+        activeBtn.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+      }
+    }
+
+    function updateSvgHighlight(stage) {
+      document.querySelectorAll('#flowSvg .node-box').forEach((g) => {
+        const rect = g.querySelector('rect');
+        const id = g.dataset.node;
+        const isActive = stage.activeNodes.includes(id);
+
+        if (isActive) {
+          let strokeColor = 'var(--primary)';
+          if (id === 'microcompact') strokeColor = 'var(--warning)';
+          if (id === 'summarize' || id === 'next_turn') strokeColor = 'var(--success)';
+          if (id === 'token_check' && calcTokens(stage.messages) > 4000) strokeColor = 'var(--error)';
+          rect.setAttribute('stroke', strokeColor);
+          rect.setAttribute('stroke-width', '2.6');
+          rect.setAttribute('fill', `color-mix(in srgb, ${strokeColor} 12%, var(--card))`);
+        } else {
+          rect.setAttribute('stroke', 'var(--border)');
+          rect.setAttribute('stroke-width', '1.5');
+          rect.setAttribute('fill', 'var(--card)');
+        }
+      });
+
+      document.querySelectorAll('#flowSvg path[id^="edge-"]').forEach((p) => {
+        const isActive = stage.activeEdges.includes(p.id);
+        p.classList.remove('edge-active');
+        if (isActive) {
+          let color = 'var(--primary)';
+          let marker = 'url(#arrow-active)';
+          if (p.id === 'edge-l1-align' || p.id === 'edge-token-l1') {
+            color = 'var(--warning)';
+            marker = 'url(#arrow-warn)';
+          } else if (p.id === 'edge-l2-next' || p.id === 'edge-token-skip') {
+            color = 'var(--success)';
+            marker = 'url(#arrow-ok)';
+          }
+          p.setAttribute('stroke', color);
+          p.setAttribute('stroke-opacity', '1');
+          p.setAttribute('stroke-width', '2.6');
+          p.setAttribute('marker-end', marker);
+          p.classList.add('edge-active');
+        } else {
+          p.setAttribute('stroke', 'var(--muted-foreground)');
+          p.setAttribute('stroke-opacity', '0.35');
+          p.setAttribute('stroke-width', '1.8');
+          p.setAttribute('marker-end', 'url(#arrow-muted)');
+        }
+      });
+    }
+
+    function roleBadgeHtml(msg) {
+      if (msg.role === 'summary') return `<span class="tag-badge font-mono soft-badge">summary (user)</span>`;
+      if (msg.role === 'user') return `<span class="tag-badge font-mono soft-badge">user</span>`;
+      if (msg.role === 'tool') {
+        const cls = msg.cleared ? 'warn-badge' : 'muted-pill';
+        return `<span class="tag-badge font-mono ${cls}">tool</span>`;
+      }
+      return `<span class="tag-badge font-mono muted-pill">assistant</span>`;
+    }
+
+    function renderMessages(stage) {
+      if (stage.alignmentTrail) {
+        alignmentBanner.classList.remove('hidden');
+        alignmentTrail.textContent = stage.alignmentTrail;
+      } else {
+        alignmentBanner.classList.add('hidden');
+      }
+
+      messagesList.innerHTML = stage.messages.map((msg, idx) => {
+        let boxCls = '';
+        if (msg.highlight === 'cleared' || msg.cleared) boxCls = 'msg-cleared';
+        if (msg.zone === 'compress') boxCls = 'msg-compress';
+        if (msg.zone === 'keep') boxCls = 'msg-keep';
+        if (msg.zone === 'summary' || msg.summary) boxCls = 'msg-summary';
+        if (msg.isNew) boxCls += ' msg-new';
+
+        const tok = Math.ceil((msg.chars || 0) / 4);
+        const expanded = expandedMsgIndices.has(idx);
+
+        const zoneTag = msg.zone === 'compress'
+          ? `<span class="tag-badge err-badge">toCompress</span>`
+          : msg.zone === 'keep' && msg.badgeNote
+            ? `<span class="tag-badge ok-badge">${msg.badgeNote}</span>`
+            : msg.badgeNote
+              ? `<span class="tag-badge ok-badge">${msg.badgeNote}</span>`
+              : msg.isNew
+                ? `<span class="tag-badge soft-badge">本步新增</span>`
+                : '';
+
+        const dividerHtml = (stage.alignmentTrail && msg.badgeNote === 'alignedIdx=6')
+          ? `<div class="split-divider font-mono">
+               <div class="split-line"></div>
+               <span>↑ toCompress (送去摘要) / ↓ toKeep (完整保留)</span>
+               <div class="split-line"></div>
+             </div>`
+          : '';
+
+        return `${dividerHtml}
+          <div data-msg-idx="${idx}" class="msg-item ${boxCls}">
+            <div class="msg-top">
+              <div class="msg-meta">
+                <span class="msg-idx font-mono">[${idx}]</span>
+                ${roleBadgeHtml(msg)}
+                <span class="muted-text font-mono">${msg.tag}</span>
+                ${zoneTag}
+              </div>
+              <span class="muted-text font-mono" style="font-variant-numeric:tabular-nums;">
+                ${msg.chars > 0 ? `~${tok.toLocaleString()} tok` : '0 tok'}
+              </span>
+            </div>
+            <div class="msg-preview ${msg.cleared ? 'cleared font-mono' : ''}">
+              ${msg.preview}
+            </div>
+            ${expanded ? `<pre class="msg-payload font-mono">${msg.payload}</pre>` : ''}
+          </div>`;
+      }).join('');
+
+      messagesList.querySelectorAll('[data-msg-idx]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const i = Number(el.dataset.msgIdx);
+          if (expandedMsgIndices.has(i)) expandedMsgIndices.delete(i);
+          else expandedMsgIndices.add(i);
+          renderMessages(stage);
+        });
+      });
+    }
+
+    function render() {
+      const stage = STAGES[currentIdx];
+      const tokens = calcTokens(stage.messages);
+
+      renderStepPills();
+      updateSvgHighlight(stage);
+
+      btnPrev.disabled = currentIdx === 0;
+      btnNext.disabled = currentIdx === STAGES.length - 1;
+
+      phaseBadge.textContent = stage.phase;
+      stepTitle.textContent = stage.title;
+      stepLocation.textContent = stage.location;
+      stepDesc.textContent = stage.desc;
+      stepCode.textContent = stage.code;
+
+      if (stage.callout) {
+        stepCallout.classList.remove('hidden', 'soft-badge', 'warn-badge', 'err-badge', 'ok-badge');
+        const map = { info: 'soft-badge', warn: 'warn-badge', err: 'err-badge', ok: 'ok-badge' };
+        stepCallout.classList.add(map[stage.callout.type] || 'soft-badge');
+        stepCallout.textContent = stage.callout.text;
+      } else {
+        stepCallout.classList.add('hidden');
+      }
+
+      metricTokens.textContent = tokens.toLocaleString();
+      const pct = Math.min(100, Math.round((tokens / 6000) * 100));
+      tokenBar.style.width = `${Math.max(3, pct)}%`;
+
+      thresholdStatus.classList.remove('ok-badge', 'warn-badge', 'err-badge');
+      if (tokens > 4000) {
+        tokenBar.style.backgroundColor = 'var(--error)';
+        thresholdStatus.classList.add('err-badge');
+        thresholdStatus.textContent = '超过 4,000 阈值';
+      } else if (tokens > 2500) {
+        tokenBar.style.backgroundColor = 'var(--warning)';
+        thresholdStatus.classList.add('warn-badge');
+        thresholdStatus.textContent = '接近阈值';
+      } else {
+        tokenBar.style.backgroundColor = 'var(--success)';
+        thresholdStatus.classList.add('ok-badge');
+        thresholdStatus.textContent = '安全区间';
+      }
+
+      metricMemCount.textContent = `${stage.messages.length} 条`;
+      metricDiskCount.textContent = `${stage.diskCount} 条`;
+      metricSummaryState.textContent = stage.summaryState;
+
+      renderMessages(stage);
+      summaryContent.textContent = stage.summaryText || '(当前为空字符串 ""，尚未触发过 Layer 2 摘要)';
+    }
+
+    function setRightTab(tab) {
+      if (tab === 'messages') {
+        tabMessages.classList.add('active');
+        tabSummary.classList.remove('active');
+        messagesList.classList.remove('hidden');
+        summaryPanel.classList.add('hidden');
+      } else {
+        tabSummary.classList.add('active');
+        tabMessages.classList.remove('active');
+        messagesList.classList.add('hidden');
+        summaryPanel.classList.remove('hidden');
+      }
+    }
+
+    function stopPlay() {
+      if (playTimer) {
+        clearInterval(playTimer);
+        playTimer = null;
+        btnPlay.textContent = '▶ 自动播放';
+      }
+    }
+
+    function togglePlay() {
+      if (playTimer) {
+        stopPlay();
+        return;
+      }
+      if (currentIdx >= STAGES.length - 1) {
+        currentIdx = 0;
+        render();
+      }
+      btnPlay.textContent = '⏸ 暂停演示';
+      playTimer = setInterval(() => {
+        if (currentIdx < STAGES.length - 1) {
+          currentIdx++;
+          expandedMsgIndices.clear();
+          render();
+        } else {
+          stopPlay();
+        }
+      }, 2800);
+    }
+
+    btnPrev.addEventListener('click', () => {
+      stopPlay();
+      if (currentIdx > 0) {
+        currentIdx--;
+        expandedMsgIndices.clear();
+        render();
+      }
+    });
+
+    btnNext.addEventListener('click', () => {
+      stopPlay();
+      if (currentIdx < STAGES.length - 1) {
+        currentIdx++;
+        expandedMsgIndices.clear();
+        render();
+      }
+    });
+
+    btnPlay.addEventListener('click', togglePlay);
+
+    btnReset.addEventListener('click', () => {
+      stopPlay();
+      currentIdx = 0;
+      expandedMsgIndices.clear();
+      nodeInfoPanel.classList.add('hidden');
+      render();
+    });
+
+    btnTheme.addEventListener('click', () => {
+      const root = document.documentElement;
+      const isDark = root.dataset.theme === 'dark' ||
+        (!root.dataset.theme && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      root.dataset.theme = isDark ? 'light' : 'dark';
+    });
+
+    tabMessages.addEventListener('click', () => setRightTab('messages'));
+    tabSummary.addEventListener('click', () => setRightTab('summary'));
+
+    document.querySelectorAll('#flowSvg .node-box').forEach((g) => {
+      g.addEventListener('click', () => {
+        const key = g.dataset.node;
+        const info = NODE_INFO[key];
+        if (!info) return;
+        nodeInfoTitle.textContent = info.title;
+        nodeInfoBody.textContent = info.body;
+        jumpNodeStep.textContent = `跳转到对应演示步骤：${STAGES[info.jumpStep].pill} →`;
+        jumpNodeStep.onclick = () => {
+          stopPlay();
+          currentIdx = info.jumpStep;
+          expandedMsgIndices.clear();
+          render();
+        };
+        nodeInfoPanel.classList.remove('hidden');
+      });
+    });
+
+    closeNodeInfo.addEventListener('click', () => {
+      nodeInfoPanel.classList.add('hidden');
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        btnNext.click();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        btnPrev.click();
+      } else if (e.key === ' ') {
+        e.preventDefault();
+        togglePlay();
+      }
+    });
+
+    render();
+  </script>
+</body>
+</html>
