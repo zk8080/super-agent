@@ -8,6 +8,7 @@ import {
 } from "./loop-detection.js";
 import { isRetryable, calculateDelay, sleep } from "./retry.js";
 import type { TokenTracker } from "../context/defense.js";
+import { normalizeUsage, type UsageTracker } from "../usage/tracker.js";
 
 const MAX_STEPS = 15;
 const MAX_RETRIES = 3;
@@ -19,6 +20,8 @@ export async function agentLoop(
   messages: ModelMessage[],
   system: string,
   tracker: TokenTracker,
+  usageTracker?: UsageTracker,
+  modelId = "mock-model",
 ) {
   let step = 0;
   let totalTokens = 0;
@@ -34,6 +37,7 @@ export async function agentLoop(
     let lastToolCall: { name: string; input: unknown } | null = null;
     let stepResponse: any;
     let stepUsage: any;
+    let stepProviderMetadata: any;
 
     for (let attempt = 1; ; attempt++) {
       try {
@@ -99,6 +103,9 @@ export async function agentLoop(
 
         stepResponse = await result.response;
         stepUsage = await result.usage;
+        stepProviderMetadata = await Promise.resolve(
+          result.providerMetadata,
+        ).catch(() => undefined);
         break;
       } catch (error) {
         if (attempt > MAX_RETRIES || !isRetryable(error as Error)) throw error;
@@ -122,6 +129,15 @@ export async function agentLoop(
     const inp = stepUsage?.inputTokens?.total ?? stepUsage?.inputTokens ?? 0;
     const out = stepUsage?.outputTokens?.total ?? stepUsage?.outputTokens ?? 0;
     if (inp > 0) tracker.updateFromAPI(inp);
+    if (usageTracker && stepUsage) {
+      usageTracker.record(
+        modelId,
+        normalizeUsage({
+          ...stepUsage,
+          providerMetadata: stepProviderMetadata,
+        }),
+      );
+    }
 
     const responseMessages = stepResponse!.messages as ModelMessage[];
     messages.push(...responseMessages);

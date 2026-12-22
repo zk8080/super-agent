@@ -24,15 +24,17 @@ import {
   applyDefense,
 } from "./context/defense.js";
 import { textToolResultOutput } from "./context/tool-result-output.js";
+import { UsageTracker } from "./usage/tracker.js";
+import { renderUsageView } from "./context/view.js";
 
 const qwen = createOpenAI({
   baseURL: process.env.OPENAI_BASE_URL,
   apiKey: process.env.OPENAI_API_KEY,
 });
 
-const model = process.env.OPENAI_API_KEY
-  ? qwen.chat("deepseek/deepseek-flash")
-  : createMockModel();
+const useRealModel = Boolean(process.env.OPENAI_API_KEY);
+const MODEL_ID = useRealModel ? "deepseek/deepseek-flash" : "mock-model";
+const model = useRealModel ? qwen.chat(MODEL_ID) : createMockModel();
 
 const registry = new ToolRegistry();
 registry.register(...allTools);
@@ -232,6 +234,7 @@ async function main() {
   let messages: ModelMessage[] = [];
   const timestamps = new Map<number, number>();
   const tracker = new TokenTracker();
+  const usageTracker = new UsageTracker(".sessions/usage.jsonl");
 
   // Inject fake history with varied ages
   injectFakeHistory(messages, timestamps);
@@ -362,6 +365,11 @@ async function main() {
       return true;
     }
 
+    if (cmd === "/usage" || cmd === "usage" || cmd === "查看费用") {
+      console.log(renderUsageView(usageTracker));
+      return true;
+    }
+
     return false;
   }
 
@@ -391,7 +399,15 @@ async function main() {
       messages = turnDefense.messages;
 
       const beforeLen = messages.length;
-      await agentLoop(model, registry, messages, SYSTEM, tracker);
+      await agentLoop(
+        model,
+        registry,
+        messages,
+        SYSTEM,
+        tracker,
+        usageTracker,
+        MODEL_ID,
+      );
 
       const newMessages = messages.slice(beforeLen);
       const now = Date.now();
@@ -401,7 +417,10 @@ async function main() {
       store.appendAll(newMessages);
 
       const status = tracker.status;
-      console.log(`  [Token] ~${status.tokens} tokens (${status.percent}%)`);
+      const totals = usageTracker.totals();
+      console.log(
+        `  [Token] ~${status.tokens} tokens (${status.percent}%) | [Cost] $${totals.cost.toFixed(4)} (cache ${(totals.hitRate * 100).toFixed(1)}%)`,
+      );
 
       ask();
     });
@@ -411,7 +430,8 @@ async function main() {
   console.log("快捷命令：");
   console.log("  模拟长对话 / sim    — 注入 20 条模拟历史（含大工具结果）");
   console.log("  执行防线 / defend   — 执行三层防线，查看截断和修剪效果");
-  console.log("  查看状态 / status   — 查看当前消息数和 token 估算\n");
+  console.log("  查看状态 / status   — 查看当前消息数和 token 估算");
+  console.log("  查看费用 / /usage   — 查看累计 Token、缓存命中率与成本\n");
   ask();
 }
 
